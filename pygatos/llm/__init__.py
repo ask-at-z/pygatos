@@ -9,6 +9,12 @@ def __getattr__(name):
     if name == "CerebrasBackend":
         from pygatos.llm.cerebras import CerebrasBackend
         return CerebrasBackend
+    if name == "OpenRouterBackend":
+        from pygatos.llm.openrouter import OpenRouterBackend
+        return OpenRouterBackend
+    if name == "ARCBackend":
+        from pygatos.llm.arc import ARCBackend
+        return ARCBackend
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-__all__ = ["BaseLLM", "OllamaBackend", "CerebrasBackend"]
+__all__ = ["BaseLLM", "OllamaBackend", "CerebrasBackend", "OpenRouterBackend", "ARCBackend"]

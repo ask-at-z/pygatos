@@ -1,7 +1,41 @@
 """Utility functions for pygatos."""
 
+import os
 import re
-from typing import Optional
+from pathlib import Path
+from typing import Optional, Union
+
+
+def load_env_file(path: Union[str, Path] = ".env", override: bool = False) -> list[str]:
+    """Load KEY=VALUE lines from a .env file into os.environ.
+
+    A minimal reader so API keys can live in a git-ignored file without a new dependency.
+    Blank lines and ``#`` comments are skipped; an optional leading ``export`` and matching
+    surrounding quotes are stripped. Variables already set in the environment win unless
+    ``override`` is True. A missing file is not an error.
+
+    Returns the NAMES of the variables it set (never their values, so the result is safe
+    to log).
+    """
+    path = Path(path)
+    if not path.is_file():
+        return []
+    loaded = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        name, _, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if not name or (name in os.environ and not override):
+            continue
+        os.environ[name] = value
+        loaded.append(name)
+    return loaded
 
 
 def clean_text(text: str) -> str:

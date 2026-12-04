@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pygatos import GATOSPipeline, GATOSConfig
 from pygatos import provenance
+from pygatos.utils import load_env_file
 from pygatos.io import (
     load_csv,
     load_data,
@@ -127,8 +128,16 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
     if args.embedding_model:
         config.embedding.model_name = args.embedding_model
+    if args.llm_backend:
+        config.llm.backend = args.llm_backend
     if args.llm_model:
         config.llm.model = args.llm_model
+    elif config.llm.backend == "arc":
+        # LLMConfig's default model is a local Ollama name, which ARC does not serve.
+        from pygatos.llm.arc import DEFAULT_MODEL as ARC_DEFAULT_MODEL
+        config.llm.model = ARC_DEFAULT_MODEL
+    if args.llm_seed is not None:
+        config.llm.seed = args.llm_seed
     if args.cluster_size:
         config.clustering.target_cluster_size = args.cluster_size
     if args.similarity_threshold:
@@ -143,6 +152,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         config.novelty.policy = args.novelty_policy
 
     logger.info(f"  Embedding model: {config.embedding.model_name}")
+    logger.info(f"  LLM backend: {config.llm.backend}")
     logger.info(f"  LLM model: {config.llm.model}")
     logger.info(f"  Cluster size: {config.clustering.target_cluster_size}")
     logger.info(f"  Similarity threshold: {config.novelty.similarity_threshold}")
@@ -155,8 +165,10 @@ def run_pipeline(args: argparse.Namespace) -> int:
     pipeline = GATOSPipeline(config=config)
 
     # Check LLM availability
-    if not pipeline.llm.is_available():
-        logger.error("LLM not available! Make sure Ollama is running.")
+    try:
+        pipeline.llm  # the property raises with backend-specific guidance if unreachable
+    except RuntimeError as e:
+        logger.error(str(e))
         return 1
 
     logger.info("Pipeline initialized successfully")
@@ -193,6 +205,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
         }
         if config.llm.backend == "ollama":
             manifest["ollama"] = provenance.ollama_metadata(config.llm.base_url, config.llm.model)
+        elif hasattr(pipeline.llm, "get_stats"):
+            # Cloud/hosted backends: endpoint and usage counters (never credentials).
+            manifest["llm_backend"]["stats"] = pipeline.llm.get_stats()
         manifest.update(extra)
         manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
 
@@ -447,8 +462,21 @@ Examples:
 
     # Model configuration
     run_parser.add_argument(
+        "-b", "--llm-backend",
+        choices=["ollama", "cerebras", "openrouter", "arc"],
+        help=(
+            "LLM backend (default: ollama). 'arc' is the Virginia Tech ARC LLM API; it reads "
+            "VT_ARC_API_KEY from the environment or a .env file in the working directory"
+        ),
+    )
+    run_parser.add_argument(
         "-m", "--llm-model",
-        help="LLM model name for Ollama (default: from config)",
+        help="LLM model name for the chosen backend (default: from config)",
+    )
+    run_parser.add_argument(
+        "--llm-seed",
+        type=int,
+        help="Sampling seed sent to the LLM backend (default: unseeded)",
     )
     run_parser.add_argument(
         "-e", "--embedding-model",
@@ -541,6 +569,11 @@ Examples:
 
     # Parse arguments
     args = parser.parse_args()
+
+    # API keys may live in a git-ignored .env next to where the command is run.
+    loaded = load_env_file()
+    if loaded:
+        logger.debug(f"Loaded from .env: {', '.join(loaded)}")
 
     if args.command is None:
         parser.print_help()

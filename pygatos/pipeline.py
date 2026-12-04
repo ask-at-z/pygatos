@@ -106,6 +106,12 @@ class GATOSPipeline:
                         "Cerebras API not available. "
                         "Check your CEREBRAS_API_KEY environment variable."
                     )
+                elif backend == "arc":
+                    raise RuntimeError(
+                        "VT ARC LLM API not available. Check that VT_ARC_API_KEY is set (in "
+                        "the environment or a .env file) and valid, and that you can reach "
+                        "https://llm-api.arc.vt.edu."
+                    )
                 else:
                     raise RuntimeError(f"LLM backend '{backend}' not available.")
         return self._llm

@@ -189,9 +189,10 @@ class ThemeConfig:
 class LLMConfig:
     """Configuration for LLM backend."""
 
-    backend: Literal["ollama", "cerebras", "openrouter"] = "ollama"
+    backend: Literal["ollama", "cerebras", "openrouter", "arc"] = "ollama"
     """Which LLM backend to use: 'ollama' for local inference, 'cerebras' or 'openrouter'
-    for cloud APIs."""
+    for cloud APIs, 'arc' for the Virginia Tech ARC LLM API (on-premises; key in
+    VT_ARC_API_KEY)."""
 
     model: str = "qwen3:30b-a3b-instruct-2507-q4_K_M"
     """Model name. For Ollama, use local model names. For Cerebras, use 'llama-3.3-70b', etc."""
@@ -247,6 +248,10 @@ class LLMConfig:
             from pygatos.llm.openrouter import OpenRouterBackend
 
             return OpenRouterBackend.from_config(self)
+        elif self.backend == "arc":
+            from pygatos.llm.arc import ARCBackend
+
+            return ARCBackend.from_config(self)
         else:
             raise ValueError(f"Unknown LLM backend: {self.backend}")
 

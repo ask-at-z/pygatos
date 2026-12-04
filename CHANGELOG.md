@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- `ARCBackend` (`llm.backend = "arc"`): the Virginia Tech ARC LLM API, an on-premises
+  OpenAI-compatible endpoint. Reads `VT_ARC_API_KEY` from the environment or a `.env` file,
+  honours `llm.seed`, caps output at ARC's 8,000-token non-streaming limit, and retries
+  busy responses (429/502/503/504) after the wait the service asks for. Every
+  `generate_json` attempt goes through `generate`, so `LLMCallRecorder` logs them all.
+- CLI: `--llm-backend` and `--llm-seed`; a `.env` file in the working directory is loaded
+  at startup (`pygatos.utils.load_env_file`, no new dependency). `.env.example` added.
+- CLI manifest records endpoint and usage counters for hosted backends (never credentials).
+
 ### Fixed
 - Embedding cache key no longer sorts the texts: a reordered input used to be served the
   old order's rows, pairing each text with another text's vector. Entries written under the

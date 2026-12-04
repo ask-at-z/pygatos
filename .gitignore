@@ -80,3 +80,6 @@ models/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local datasets and papers (not for the repository)
+_data/

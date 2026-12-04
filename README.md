@@ -130,6 +130,40 @@ llm = config.llm.create_backend()
 Available Cerebras models:
 - `gpt-oss-120b` - seems to work well
 
+### Virginia Tech ARC (On-Premises API)
+
+The [ARC LLM API](https://www.docs.arc.vt.edu/ai/011_llm_api_arc_vt_edu.html) serves
+open-weight models from university infrastructure at no cost to VT students, faculty and
+staff. Nothing leaves the university, so it suits corpora that cannot go to a cloud provider.
+
+Generate a personal key at https://llm.arc.vt.edu (Settings > Account > API keys) and put it
+in a git-ignored `.env` file next to where you run pygatos (see `.env.example`):
+
+```
+VT_ARC_API_KEY=sk-...
+```
+
+```python
+from pygatos import GATOSConfig
+
+config = GATOSConfig()
+config.llm.backend = "arc"
+config.llm.model = "gpt-oss-120b-thinking-low"  # the default for this backend
+
+llm = config.llm.create_backend()
+```
+
+```bash
+pygatos run -d survey.csv -t response --llm-backend arc
+```
+
+ARC's chat models all reason before answering, and that reasoning comes out of the same
+`max_tokens` budget as the answer. GATOS never reads it, so the default is the service's
+low-effort variant of `gpt-oss-120b`; other models (`gpt-oss-120b`, `GLM-5.3`,
+`DeepSeek-V4.1-Flash`, and their `-thinking-*` variants) are selected by name. The backend
+caps output at ARC's 8,000-token non-streaming limit and waits and retries when the service
+reports it is busy.
+
 ## Diagnostics
 
 `pygatos.diagnostics.compute_duplicate_rate` measures the judged true-duplicate rate of a
