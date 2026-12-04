@@ -58,7 +58,8 @@ def plot_clusters_2d(
     elif n_clusters <= 20:
         colors = list(mcolors.TABLEAU_COLORS.values()) + list(mcolors.CSS4_COLORS.values())[:10]
     else:
-        cmap = plt.cm.get_cmap("tab20", n_clusters)
+        # plt.cm.get_cmap was removed in matplotlib 3.9; pyplot.get_cmap works on old and new.
+        cmap = plt.get_cmap("tab20", n_clusters)
         colors = [cmap(i) for i in range(n_clusters)]
 
     fig, ax = plt.subplots(figsize=figsize)
