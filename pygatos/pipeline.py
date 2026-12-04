@@ -1,5 +1,6 @@
 """High-level pipeline orchestration for GATOS workflow."""
 
+import dataclasses
 import logging
 from pathlib import Path
 from typing import Optional, Union
@@ -20,6 +21,7 @@ from pygatos.core import (
 from pygatos.llm.base import BaseLLM
 from pygatos.cache import CacheManager
 from pygatos.generation import CodeSuggester, NoveltyEvaluator, ThemeGenerator
+from pygatos.core.codebook import NOVELTY_ERROR_STAGE
 from pygatos import provenance as _prov
 
 logger = logging.getLogger(__name__)
@@ -309,6 +311,7 @@ class GATOSPipeline:
                 logger.info("\n[Step 4] Reducing dimensionality...")
 
             reduced_embeddings = self.reducer.fit_transform(embeddings)
+            umap_applied = bool(self.reducer.umap_applied)
 
             if verbose:
                 logger.info(f"  Reduced: {embeddings.shape[1]} -> {reduced_embeddings.shape[1]} dims")
@@ -319,15 +322,19 @@ class GATOSPipeline:
                 logger.info("\n[Step 4] Skipping dimensionality reduction")
 
             cluster_embeddings = embeddings
+            umap_applied = False
 
         # Step 5: Clustering
         if verbose:
             logger.info("\n[Step 5] Clustering texts...")
 
+        # Resolve the cluster count on a COPY. Writing it back into self.config pinned the
+        # first dataset's count, so a pipeline reused on a second dataset ignored
+        # target_cluster_size and clustered it with the stale number.
         n_clusters = self.config.clustering.compute_n_clusters(len(texts_to_embed))
-        self.config.clustering.n_clusters = n_clusters
-
-        clusterer = Clusterer.from_config(self.config.clustering)
+        clusterer = Clusterer.from_config(
+            dataclasses.replace(self.config.clustering, n_clusters=n_clusters)
+        )
         labels = clusterer.fit(cluster_embeddings)
         clusters = clusterer.get_cluster_contents(labels, texts_to_embed)
 
@@ -368,14 +375,41 @@ class GATOSPipeline:
                     verbose=False,
                 )
 
+            # A failed LLM call and a genuine "no codes" answer both come back as []; the
+            # suggester records which it was so a lost cluster is not mistaken for an empty one.
+            error = self.code_suggester.last_error
+            status = "ok" if codes else ("llm_error" if error else "no_codes_returned")
             cluster_outcomes.append({
                 "cluster_id": int(cluster_id),
                 "n_points": len(cluster_texts),
+                "n_points_shown": min(len(cluster_texts), self.code_suggester.max_texts_per_prompt),
                 "n_codes_returned": len(codes),
                 "code_names": [c.name for c in codes],
-                "status": "ok" if codes else "no_codes_returned",
+                "status": status,
+                "error": error,
             })
             all_suggested.extend(codes)
+
+        # Recorded on the codebook (and warned about) whether or not provenance is collected:
+        # these clusters contributed nothing, which lowers recall without leaving any other trace.
+        codebook.metadata["clusters_without_codes"] = [
+            {k: c[k] for k in ("cluster_id", "n_points", "status", "error")}
+            for c in cluster_outcomes if c["status"] != "ok"
+        ]
+        n_failed = sum(1 for c in cluster_outcomes if c["status"] == "llm_error")
+        if n_failed:
+            logger.warning(
+                f"{n_failed}/{len(valid_clusters)} clusters produced no codes because the LLM "
+                "call failed; see codebook.metadata['clusters_without_codes']."
+            )
+        n_truncated = sum(1 for c in cluster_outcomes if c["n_points_shown"] < c["n_points"])
+        if n_truncated:
+            n_hidden = sum(c["n_points"] - c["n_points_shown"] for c in cluster_outcomes)
+            logger.warning(
+                f"{n_truncated}/{len(valid_clusters)} clusters exceeded the "
+                f"{self.code_suggester.max_texts_per_prompt}-text prompt limit; "
+                f"{n_hidden} information points were not shown to the model."
+            )
 
         if verbose:
             logger.info(f"  Suggested {len(all_suggested)} codes from {len(valid_clusters)} clusters")
@@ -406,8 +440,25 @@ class GATOSPipeline:
                 codebook.add_code(code, accepted=False)
                 rejected += 1
 
+        # A gate verdict of "error" is not a judgment about the code. Count those separately so
+        # a flaky backend cannot pass for a strict gate.
+        n_gate_errors = sum(1 for c in codebook.rejected_codes
+                            if c.novelty_stage == NOVELTY_ERROR_STAGE)
+        if n_gate_errors:
+            logger.warning(
+                f"{n_gate_errors}/{len(all_suggested)} codes were rejected because the novelty "
+                f"LLM call failed (novelty_stage == '{NOVELTY_ERROR_STAGE}'), not because they "
+                "were judged redundant."
+            )
+
         if verbose:
-            logger.info(f"  Accepted: {accepted}, Rejected: {rejected}")
+            # Counted from the codebook, not the loop: add_code drops a code whose name already
+            # exists, so the loop counters overstate what was actually kept.
+            n_dropped = len(codebook.dropped_codes)
+            logger.info(f"  Accepted: {len(codebook.accepted_codes)}, "
+                        f"Rejected: {len(codebook.rejected_codes)} "
+                        f"(of which LLM errors: {n_gate_errors}), "
+                        f"Dropped as duplicate names: {n_dropped}")
             dedup_rate = rejected / len(all_suggested) * 100 if all_suggested else 0
             logger.info(f"  Deduplication rate: {dedup_rate:.1f}%")
 
@@ -448,6 +499,9 @@ class GATOSPipeline:
                         hasattr(cluster_embeddings, "shape") and hasattr(embeddings, "shape")
                         and cluster_embeddings.shape[1] != embeddings.shape[1]),
                     "reduced_dim": int(cluster_embeddings.shape[1]) if hasattr(cluster_embeddings, "shape") else None,
+                    # False when UMAP was skipped (too few points, or umap-learn missing): the
+                    # clusterer then saw PCA output, which reduced_dim alone does not explain.
+                    "umap_applied": umap_applied,
                     "skip_dim_reduction_arg": skip_dim_reduction,
                     "clustering": {
                         "method": getattr(self.config.clustering, "method", None),

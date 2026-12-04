@@ -159,6 +159,10 @@ class DimensionalityReducer:
         # Stage 2: UMAP (if needed and enough samples)
         if self._should_apply_umap(n_samples, pca_embeddings.shape[1]):
             self._fit_umap(pca_embeddings)
+        else:
+            self._umap = None
+
+        if self._umap is not None:
             reduced = self._umap.transform(pca_embeddings)
             logger.info(f"UMAP reduced to {reduced.shape[1]} dimensions")
         else:
@@ -223,7 +227,15 @@ class DimensionalityReducer:
             self._umap.fit(pca_embeddings)
 
         except ImportError:
-            logger.warning("UMAP not installed. Install with: pip install umap-learn")
+            # Loud on purpose: without UMAP the clusterer receives the PCA output (typically
+            # hundreds of dimensions, not umap_n_components), which is a different algorithm
+            # from the one configured. Check `output_dimensions` / `umap_applied` after fitting.
+            logger.warning(
+                "umap-learn is not installed: UMAP is SKIPPED and clustering will run on the "
+                f"PCA output ({pca_embeddings.shape[1]} dims) instead of "
+                f"{self.umap_n_components}. Results are not comparable with runs that used "
+                "UMAP. Install with: pip install umap-learn"
+            )
             self._umap = None
 
     @property
@@ -239,6 +251,13 @@ class DimensionalityReducer:
         if self._pca is None:
             return None
         return self._pca.explained_variance_ratio_.sum()
+
+    @property
+    def umap_applied(self) -> Optional[bool]:
+        """Whether the fitted reducer includes a UMAP stage (None before fitting)."""
+        if not self._is_fitted:
+            return None
+        return self._umap is not None
 
     @property
     def output_dimensions(self) -> Optional[int]:

@@ -110,6 +110,9 @@ class ThemeGenerator:
 
         # Step 3: Cluster codes
         n_clusters = self.n_clusters or self._estimate_n_clusters(len(accepted_codes))
+        # Never ask for more clusters than there are codes (the estimate is 3 for 2 codes,
+        # which made the clusterer raise on any two-code codebook).
+        n_clusters = min(n_clusters, len(accepted_codes))
 
         if verbose:
             logger.info(f"Clustering codes into {n_clusters} clusters")
@@ -320,20 +323,29 @@ class ThemeGenerator:
                 # Store rejected theme in the main codebook
                 codebook.add_theme(theme, accepted=False)
 
-                # Merge codes into the most similar accepted theme
-                if result.most_similar_code:
-                    similar_theme_name = result.most_similar_code.name
-                    for accepted in accepted_themes:
-                        if accepted.name == similar_theme_name:
-                            accepted.codes.extend(theme.codes)
-                            for code in theme.codes:
-                                code.theme = accepted.name
-                            if verbose:
-                                logger.info(f"    Merged '{theme.name}' into '{similar_theme_name}'")
-                            break
-
-                if verbose and not result.most_similar_code:
-                    logger.info(f"    Rejected theme: {theme.name}")
+                # Merge the rejected theme's codes into an accepted theme: the one the gate named
+                # if that theme was itself accepted, otherwise the nearest accepted theme by
+                # embedding. The gate can name a REJECTED theme (Stage 1 compares against those
+                # too) or nothing at all (LLM error); without the fallback those codes kept
+                # pointing at a theme that is not in the codebook.
+                named = result.most_similar_code.name if result.most_similar_code else None
+                target = next((t for t in accepted_themes if t.name == named), None)
+                merge_method = "gate_most_similar"
+                if target is None and accepted_themes:
+                    target = max(
+                        accepted_themes,
+                        key=lambda t: codebook._cosine_similarity(theme.embedding, t.embedding),
+                    )
+                    merge_method = "nearest_accepted_embedding"
+                if target is not None:
+                    for code in theme.codes:
+                        code.theme = target.name
+                        if code not in target.codes:
+                            target.codes.append(code)
+                    theme.metadata["merged_into"] = target.name
+                    theme.metadata["merge_method"] = merge_method
+                    if verbose:
+                        logger.info(f"    Merged '{theme.name}' into '{target.name}' ({merge_method})")
 
         return accepted_themes
 

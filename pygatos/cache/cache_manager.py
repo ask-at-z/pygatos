@@ -75,8 +75,14 @@ class CacheManager:
         return hashlib.sha256(key.encode()).hexdigest()[:32]
 
     def _hash_texts(self, texts: list[str], model_name: str = "") -> str:
-        """Generate a hash for a list of texts."""
-        content = json.dumps(sorted(texts)) + model_name
+        """Generate a hash for a list of texts.
+
+        The key is ORDER-SENSITIVE. The cached value is a matrix whose row i belongs to
+        texts[i], so the same texts in a different order must not share an entry: sorting
+        here used to hand a reordered input the old order's rows, silently pairing every
+        text with another text's vector.
+        """
+        content = json.dumps(list(texts)) + model_name
         return self._hash_key(content)
 
     # ===== Embedding Cache =====

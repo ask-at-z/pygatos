@@ -58,6 +58,10 @@ class CodeSuggester:
         self.study_context = study_context
         self.system_prompt = system_prompt or CODE_SUGGESTION_SYSTEM
         self.user_prompt = user_prompt or CODE_SUGGESTION_PROMPT
+        # Error text of the most recent suggest_codes() call, or None if it succeeded. A failed
+        # call returns [] exactly like a cluster the model found no codes in; this is how a
+        # caller tells the two apart.
+        self.last_error: Optional[str] = None
 
     def suggest_codes(
         self,
@@ -76,6 +80,8 @@ class CodeSuggester:
         Returns:
             List of suggested Code objects.
         """
+        self.last_error = None
+
         if not cluster_texts:
             logger.warning("Empty cluster provided, returning empty list")
             return []
@@ -116,6 +122,7 @@ class CodeSuggester:
 
         except Exception as e:
             logger.error(f"Failed to suggest codes for cluster {cluster_id}: {e}")
+            self.last_error = f"{type(e).__name__}: {e}"
             return []
 
     def suggest_codes_batch(

@@ -926,16 +926,12 @@ def format_themes_for_prompt(themes: list, include_definition: bool = True) -> s
 
 def format_texts_for_prompt(texts: list, max_texts: int = 20) -> str:
     """Format a list of texts for inclusion in a prompt."""
-    if len(texts) > max_texts:
-        texts = texts[:max_texts]
-        truncated = True
-    else:
-        truncated = False
+    n_omitted = max(0, len(texts) - max_texts)
+    lines = [f"- {text}" for text in texts[:max_texts]]
 
-    lines = [f"- {text}" for text in texts]
-
-    if truncated:
-        lines.append(f"... and {len(texts) - max_texts} more")
+    if n_omitted:
+        # Count taken BEFORE slicing: it used to be computed after, so it always read "0 more".
+        lines.append(f"... and {n_omitted} more")
 
     return "\n".join(lines)
 

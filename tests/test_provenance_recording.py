@@ -1,6 +1,7 @@
 """Tests for LLM call recording and environment/corpus provenance capture."""
 
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -134,7 +135,8 @@ class TestMetadata:
     def test_git_metadata_reports_dirty_flag(self, tmp_path):
         import subprocess
         from pygatos.provenance import git_metadata as gm
-        g = gm("/Users/andrewkatz/Documents/ak_dev/projects/pygatos")
+        # The checkout this test file lives in, not one developer's absolute path.
+        g = gm(Path(__file__).resolve().parents[1])
         assert g["sha"] is not None
         assert g["dirty"] in (True, False)
 

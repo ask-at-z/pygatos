@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Embedding cache key no longer sorts the texts: a reordered input used to be served the
+  old order's rows, pairing each text with another text's vector. Entries written under the
+  old key are simply never hit again.
+- Novelty gate: a code whose Stage-2 LLM call failed (`stage2_error`) is no longer compared
+  against in Stage 1 or shown to the judge as a prior rejection, so one timeout cannot
+  auto-reject later similar codes. Judged rejections behave as before.
+- Novelty gate: `is_novel` is parsed, not truth-tested (the string `"false"` used to be
+  accepted as novel). A missing or unreadable verdict is now `stage2_error` rather than
+  `stage2_reject`; the code is still rejected.
+- Code suggestion: a failed LLM call is distinguishable from an empty answer
+  (`CodeSuggester.last_error`); the pipeline records both in
+  `codebook.metadata["clusters_without_codes"]` and warns, with or without provenance.
+- Cluster prompts that exceed `max_texts_per_prompt` now state how many texts were omitted
+  (the note always read "0 more"), and the pipeline warns how many points went unseen.
+  **This changes the prompt text for clusters larger than the limit.**
+- Theme generation: codes of a rejected theme are always merged into an accepted theme
+  (nearest by embedding when the gate names none); a two-code codebook no longer crashes.
+- `generate_codebook` no longer writes the resolved cluster count back into the config, so
+  a pipeline reused on a second dataset recomputes it.
+- `GATOSConfig.from_dict` builds a `ThemeConfig` for the `theme` key.
+- `DimensionalityReducer.fit_transform` falls back to PCA with a prominent warning when
+  `umap-learn` is missing instead of crashing; `umap_applied` reports which ran and is
+  recorded in `pipeline_state.json`.
+- CLI: runs started in the same minute get separate output directories.
+
 ## 0.2.0 — 2026-08-24
 
 ### Added

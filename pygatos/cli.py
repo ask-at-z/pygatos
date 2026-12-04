@@ -1,6 +1,7 @@
 """Command-line interface for pygatos."""
 
 import argparse
+import itertools
 import json
 import logging
 import sys
@@ -60,11 +61,25 @@ def setup_logging(verbose: bool = False, debug: bool = False) -> None:
 
 
 def create_output_dir(base_dir: Path, timestamp: datetime) -> Path:
-    """Create timestamped output directory."""
-    dirname = timestamp.strftime("%Y%m%d-%H%M")
-    output_dir = base_dir / dirname
-    output_dir.mkdir(parents=True, exist_ok=True)
-    return output_dir
+    """Create a timestamped output directory that no earlier run is using.
+
+    The name has minute resolution (YYYYMMDD-HHMM). If that directory already exists -- two
+    runs launched in the same minute, as in any scripted sweep -- seconds and then a counter
+    are appended, so a run never writes into another run's outputs.
+    """
+    base_dir.mkdir(parents=True, exist_ok=True)
+    with_seconds = timestamp.strftime("%Y%m%d-%H%M%S")
+    names = itertools.chain(
+        [timestamp.strftime("%Y%m%d-%H%M"), with_seconds],
+        (f"{with_seconds}-{n}" for n in itertools.count(2)),
+    )
+    for dirname in names:
+        try:
+            # exist_ok=False makes the claim atomic: concurrent runs cannot both get this name.
+            (base_dir / dirname).mkdir(exist_ok=False)
+            return base_dir / dirname
+        except FileExistsError:
+            continue
 
 
 def run_pipeline(args: argparse.Namespace) -> int:

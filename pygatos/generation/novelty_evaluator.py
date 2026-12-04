@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from pygatos.llm.base import BaseLLM
-from pygatos.core.codebook import Code, Codebook
+from pygatos.core.codebook import Code, Codebook, NOVELTY_ERROR_STAGE
 from pygatos.core.embedder import Embedder
 from pygatos.prompts import (
     NOVELTY_EVALUATION_SYSTEM,
@@ -23,6 +23,23 @@ from pygatos.prompts import (
 NOVELTY_POLICIES = ("reject-unless-distinct", "keep-unless-duplicate")
 
 logger = logging.getLogger(__name__)
+
+
+def _coerce_verdict(value) -> Optional[bool]:
+    """Read an LLM's ``is_novel`` field as a bool, or None if it is not a clear yes/no.
+
+    Models sometimes return the JSON string "true"/"false" instead of a boolean. Any non-empty
+    string is truthy in Python, so those must be parsed rather than tested.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "yes"):
+            return True
+        if text in ("false", "no"):
+            return False
+    return None
 
 
 @dataclass
@@ -357,9 +374,11 @@ class NoveltyEvaluator:
                 accepted_only=False,
             )
             # Filter to only rejected codes (find_similar_codes with accepted_only=False returns all)
+            # ... and drop codes rejected by a failed LLM call: their "rejection reason" is an
+            # error message, not a judgment the model should weigh.
             similar_rejected = [
                 (c, s) for c, s in similar_rejected
-                if c in codebook.rejected_codes
+                if c in codebook.rejected_codes and c.novelty_stage != NOVELTY_ERROR_STAGE
             ][:self.top_k_rag // 2]
 
         if verbose:
@@ -416,7 +435,11 @@ class NoveltyEvaluator:
                 if verbose:
                     logger.debug(f"    LLM Response: {response}")
 
-                is_novel = response.get("is_novel", False)
+                is_novel = _coerce_verdict(response.get("is_novel"))
+                if is_novel is None:
+                    # Missing or unreadable verdict: an error, not a rejection (and never a
+                    # truthiness test -- the string "false" used to be accepted as novel).
+                    raise ValueError(f"unusable is_novel in response: {str(response)[:160]}")
                 reasoning = response.get("reasoning", "No reasoning provided")
                 similar_to = response.get("similar_to", None)
 
@@ -449,7 +472,7 @@ class NoveltyEvaluator:
             return NoveltyResult(
                 code=code,
                 is_novel=False,
-                stage="stage2_error",
+                stage=NOVELTY_ERROR_STAGE,
                 max_similarity=0.0,
                 most_similar_code=None,
                 similar_to_accepted=False,
@@ -481,8 +504,8 @@ class NoveltyEvaluator:
             try:
                 r = judge.generate_json(prompt=prompt, system=system,
                                         temperature=self.temperature) or {}
-                v = r.get("is_novel")
-                if not isinstance(v, bool):
+                v = _coerce_verdict(r.get("is_novel"))
+                if v is None:
                     return {"model": name, "is_novel": None,
                             "reasoning": f"unusable payload: {str(r)[:160]}", "similar_to": None}
                 return {"model": name, "is_novel": v,

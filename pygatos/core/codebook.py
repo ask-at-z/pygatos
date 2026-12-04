@@ -11,6 +11,10 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+# novelty_stage of a code whose Stage-2 LLM call failed. Such a code sits in rejected_codes
+# but was never judged, so it must not be used as evidence against later codes.
+NOVELTY_ERROR_STAGE = "stage2_error"
+
 
 @dataclass
 class Code:
@@ -404,9 +408,13 @@ class Codebook:
                     most_similar = code
                     is_accepted = True
 
-        # Check rejected codes
+        # Check rejected codes. Skip those rejected only because the LLM call failed: they
+        # were never judged redundant, and comparing against them turned one timeout into the
+        # automatic rejection of every later similar code.
         if not accepted_only:
             for code in self.rejected_codes:
+                if code.novelty_stage == NOVELTY_ERROR_STAGE:
+                    continue
                 if code.embedding is not None:
                     sim = self._cosine_similarity(query_embedding, code.embedding)
                     if sim > max_sim:

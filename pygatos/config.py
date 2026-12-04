@@ -356,6 +356,7 @@ class GATOSConfig:
             "clustering": ClusteringConfig,
             "novelty": NoveltyConfig,
             "application": ApplicationConfig,
+            "theme": ThemeConfig,
             "llm": LLMConfig,
             "cache": CacheConfig,
         }
